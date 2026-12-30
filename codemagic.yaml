@@ -6,146 +6,429 @@ workflows:
     environment:
       xcode: latest
     scripts:
-      - name: Автоматическая распаковка и исправление кода
+      - name: Build Swift Sources
         script: |
-          python3 -c '
-          import os, re
-
-          with open("SOURCE_CODE.md", "r", encoding="utf-8") as f:
-              content = f.read()
-
-          pattern = re.compile(r"##\s+wertytools/([^\n]+)\n+```[a-zA-Z]*\n(.*?)\n```", re.DOTALL)
-          matches = pattern.findall(content)
-
-          for filepath, code in matches:
-              filepath = filepath.strip()
-              if filepath.endswith("AppAuthorGuard.swift"):
-                  code = code.replace("handleBytes.count == 13", "handleBytes.count == 14")
-              if filepath.endswith("Managers.swift"):
-                  code = code.replace("self?.update()", "Task { @MainActor in self?.update() }")
-                  code = code.replace("vm_size_t(count * MemoryLayout<integer_t>.stride)", "vm_size_t(Int(count) * MemoryLayout<integer_t>.stride)")
-              os.makedirs(os.path.dirname(filepath) or ".", exist_ok=True)
-              with open(filepath, "w", encoding="utf-8") as out:
-                  out.write(code + "\n")
-          '
-
-          cat << 'EOF' > Sources/wertytools/NetworkView.swift
+          mkdir -p Sources/wertytools Assets.xcassets/AppIcon.appiconset
+          cat << 'EOF' > Sources/wertytools/App.swift
           import SwiftUI
+          import Darwin
+          import Darwin.Mach
+          import Network
+          import UniformTypeIdentifiers
+          import UIKit
 
-          struct NetworkView: View {
-              @StateObject private var network = NetworkManager()
-              private var score: Double { min(1, max(network.download, network.upload) / 300) }
+          struct AuthorConfig {
+              static let appName = "wertytools"
+              static let author = "khasanov"
+              static let handle = "@vibecodefreak"
+              static let channelURL = URL(string: "https://t.me")!
+          }
+
+          struct AmbientBackground: View {
+              let thermal: ProcessInfo.ThermalState
+              init(_ thermal: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState) { self.thermal = thermal }
+              private var c1: Color { thermal == .serious ? .orange.opacity(0.35) : thermal == .critical ? .red.opacity(0.45) : .teal.opacity(0.3) }
               var body: some View {
-                  NavigationStack { ScrollView { VStack(spacing: 16) {
-                      AppHeader(title: "Сеть", subtitle: network.interfaceName)
-                      VStack(spacing: 18) { ZStack { Circle().trim(from: 0.15, to: 0.85).stroke(.white.opacity(0.1), style: StrokeStyle(lineWidth: 18, lineCap: .round)).rotationEffect(.degrees(90)); Circle().trim(from: 0.15, to: 0.15 + 0.7 * score).stroke(.cyan.gradient, style: StrokeStyle(lineWidth: 18, lineCap: .round)).rotationEffect(.degrees(90)); VStack { Text("\(Int(max(network.download, network.upload)))").font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit()).contentTransition(.numericText()); Text("Мбит/с").foregroundStyle(.secondary) } }.frame(width: 250, height: 150).clipped(); Button { network.runTest() } label: { Label(network.isRunning ? "Тест выполняется…" : "Запустить тест", systemImage: network.isRunning ? "stopwatch" : "play.fill").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(.cyan).disabled(network.isRunning); ProgressView(value: network.progress).tint(.cyan) }.padding().liquidGlassCard()
-                      HStack { MetricRow(icon:"waveform.path.ecg", title:"Ping", value:"\(Int(network.ping)) мс", tint:.green); MetricRow(icon:"arrow.triangle.branch", title:"Jitter", value:"\(Int(network.jitter)) мс", tint:.orange) }.padding().liquidGlassCard()
-                      HStack { MetricRow(icon:"arrow.down.circle", title:"Download", value: String(format: "%.1f Мбит/с", network.download), tint:.cyan); MetricRow(icon:"arrow.up.circle", title:"Upload", value: String(format: "%.1f Мбит/с", network.upload), tint:.purple) }.padding().liquidGlassCard()
-                      Text("Ориентиры: Ping до 30 мс — отлично, Jitter до 10 мс — стабильно, скорость выше 100 Мбит/с подходит для потокового видео и больших загрузок.").font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
-                  }.padding(.top, 8).padding(.bottom, 100) }.background(AmbientBackground()) }
+                  ZStack {
+                      Color(red: 0.03, green: 0.03, blue: 0.05).ignoresSafeArea()
+                      RadialGradient(colors: [c1, .clear], center: .topLeading, startRadius: 20, endRadius: 420).ignoresSafeArea()
+                      RadialGradient(colors: [.blue.opacity(0.28), .clear], center: .bottomTrailing, startRadius: 20, endRadius: 450).ignoresSafeArea()
+                  }.drawingGroup()
               }
           }
-          EOF
 
-      - name: Установка XcodeGen и Pillow
-        script: |
-          brew install xcodegen
-          pip3 install pillow
-
-      - name: Генерация Liquid Glass иконки (1024x1024)
-        script: |
-          mkdir -p Assets.xcassets/AppIcon.appiconset
-          python3 -c '
-          from PIL import Image, ImageDraw, ImageFilter, ImageFont
-          size = 1024
-          img = Image.new("RGBA", (size, size), (5, 5, 10, 255))
-          glow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-          d_glow = ImageDraw.Draw(glow)
-          d_glow.ellipse([100, 100, 750, 750], fill=(0, 210, 255, 140))
-          d_glow.ellipse([300, 350, 920, 920], fill=(90, 60, 255, 150))
-          glow = glow.filter(ImageFilter.GaussianBlur(130))
-          img = Image.alpha_composite(img, glow)
-          glass = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-          d_glass = ImageDraw.Draw(glass)
-          d_glass.rounded_rectangle([180, 180, 844, 844], radius=160, fill=(255, 255, 255, 28), outline=(255, 255, 255, 120), width=6)
-          img = Image.alpha_composite(img, glass)
-          draw = ImageDraw.Draw(img)
-          try:
-              font = ImageFont.truetype("/System/Library/Fonts/Menlo.ttc", 420)
-          except:
-              font = ImageFont.load_default()
-          draw.text((size/2, size/2), "W", fill=(255, 255, 255, 245), font=font, anchor="mm")
-          img.convert("RGB").save("Assets.xcassets/AppIcon.appiconset/icon-1024.png")
-          '
-          cat << 'EOF' > Assets.xcassets/AppIcon.appiconset/Contents.json
-          {
-            "images" : [
-              {
-                "filename" : "icon-1024.png",
-                "idiom" : "universal",
-                "platform" : "ios",
-                "size" : "1024x1024"
+          struct GlassCard: ViewModifier {
+              var r: CGFloat = 22
+              func body(content: Content) -> some View {
+                  content
+                      .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: r, style: .continuous))
+                      .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: r, style: .continuous))
+                      .overlay { RoundedRectangle(cornerRadius: r, style: .continuous).stroke(LinearGradient(colors: [.white.opacity(0.38), .white.opacity(0.06), .white.opacity(0.16)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1) }
               }
-            ],
-            "info" : {
-              "author" : "xcode",
-              "version" : 1
-            }
           }
-          EOF
+          extension View { func glass(_ r: CGFloat = 22) -> some View { modifier(GlassCard(r: r)) } }
 
-      - name: Подключение иконки и генерация Xcode проекта
-        script: |
-          cat << 'EOF' > project.yml
-          name: wertytools
-          options:
-            deploymentTarget:
-              iOS: "17.0"
-            bundleIdPrefix: com.khasanov
-            createIntermediateGroups: true
-          settings:
-            base:
-              SWIFT_VERSION: 5.0
-              CODE_SIGNING_ALLOWED: NO
-              CODE_SIGNING_REQUIRED: NO
-          targets:
-            wertytools:
-              type: application
-              platform: iOS
-              deploymentTarget: "17.0"
-              sources:
-                - path: Sources/wertytools
-                - path: Assets.xcassets
-              info:
-                path: Info.plist
-              settings:
-                base:
-                  PRODUCT_BUNDLE_IDENTIFIER: com.khasanov.wertytools
-                  INFOPLIST_FILE: Info.plist
-                  ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-                  CODE_SIGNING_ALLOWED: NO
-                  CODE_SIGNING_REQUIRED: NO
-                  SWIFT_STRICT_CONCURRENCY: minimal
-          EOF
-          xcodegen generate
+          struct AuthorBadge: View {
+              var body: some View {
+                  Link(destination: AuthorConfig.channelURL) {
+                      Label("by \(AuthorConfig.author) • \(AuthorConfig.handle)", systemImage: "paperplane.fill")
+                          .font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.9)).padding(.horizontal, 12).padding(.vertical, 7)
+                  }.buttonStyle(.plain).glass(14)
+              }
+          }
 
-      - name: Компиляция без подписи
-        script: |
-          set -o pipefail
-          xcodebuild -project wertytools.xcodeproj \
-            -scheme wertytools \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO | tee build.log || (echo "=== ОШИБКИ КОМПИЛЯЦИИ ===" && grep -E "error:" build.log && exit 1)
+          struct HeaderView: View {
+              let title: String; let sub: String
+              var body: some View {
+                  HStack {
+                      VStack(alignment: .leading, spacing: 2) {
+                          Text(title).font(.system(.title, design: .rounded).bold())
+                          Text(sub).font(.caption).foregroundStyle(.secondary)
+                      }
+                      Spacer()
+                      AuthorBadge()
+                  }.padding(.horizontal)
+              }
+          }
 
-      - name: Упаковка в .ipa
-        script: |
-          mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/wertytools.app Payload/
-          zip -r wertytools.ipa Payload
+          struct RingGauge: View {
+              let val: Double; let tint: Color
+              var body: some View {
+                  ZStack {
+                      Circle().stroke(.white.opacity(0.12), lineWidth: 12)
+                      Circle().trim(from: 0, to: min(max(val, 0), 1)).stroke(tint, style: StrokeStyle(lineWidth: 12, lineCap: .round)).rotationEffect(.degrees(-90))
+                      Text("\(Int(val * 100))%").font(.title3.bold().monospacedDigit())
+                  }
+              }
+          }
 
-    artifacts:
-      - wertytools.ipa
+          @MainActor
+          final class SysManager: ObservableObject {
+              @Published var cpu = 0.0
+              @Published var history: [Double] = Array(repeating: 0, count: 30)
+              @Published var ramTotal: UInt64 = ProcessInfo.processInfo.physicalMemory
+              @Published var ramFree: UInt64 = 0
+              @Published var diskTotal: Int64 = 0
+              @Published var diskFree: Int64 = 0
+              @Published var thermal = ProcessInfo.processInfo.thermalState
+              let modelName: String
+              let cores = ProcessInfo.processInfo.processorCount
+              let iosVer = UIDevice.current.systemVersion
+              private var timer: Timer?
+              private var prev: (u: UInt64, s: UInt64, i: UInt64, n: UInt64)?
+
+              init() {
+                  var sz = 0; sysctlbyname("hw.machine", nil, &sz, nil, 0)
+                  var buf = [CChar](repeating: 0, count: sz); sysctlbyname("hw.machine", &buf, &sz, nil, 0)
+                  modelName = String(cString: buf)
+              }
+              func start() {
+                  guard timer == nil else { return }
+                  tick()
+                  timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in Task { @MainActor in self?.tick() } }
+              }
+              func stop() { timer?.invalidate(); timer = nil }
+              func tick() {
+                  var cnt: mach_msg_type_number_t = 0; var info: processor_info_array_t?; var ncpu: mach_msg_type_number_t = 0
+                  if host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &ncpu, &info, &cnt) == KERN_SUCCESS, let info {
+                      var u: UInt64 = 0, s: UInt64 = 0, i: UInt64 = 0, n: UInt64 = 0
+                      for c in 0..<Int(ncpu) {
+                          let b = c * Int(CPU_STATE_MAX)
+                          u += UInt64(info[b + Int(CPU_STATE_USER)]); s += UInt64(info[b + Int(CPU_STATE_SYSTEM)])
+                          i += UInt64(info[b + Int(CPU_STATE_IDLE)]); n += UInt64(info[b + Int(CPU_STATE_NICE)])
+                      }
+                      vm_deallocate(mach_task_self_, vm_address_t(bitPattern: info), vm_size_t(Int(cnt) * MemoryLayout<integer_t>.stride))
+                      if let p = prev {
+                          let tot = (u - p.u) + (s - p.s) + (i - p.i) + (n - p.n)
+                          cpu = tot == 0 ? 0 : Double((u - p.u) + (s - p.s) + (n - p.n)) / Double(tot)
+                      }
+                      prev = (u, s, i, n)
+                  }
+                  history.append(cpu); if history.count > 30 { history.removeFirst() }
+                  var st = vm_statistics64(); var vcnt = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
+                  let res = withUnsafeMutablePointer(to: &st) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(vcnt)) { host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &vcnt) } }
+                  if res == KERN_SUCCESS { ramFree = min(UInt64(st.free_count + st.inactive_count) * UInt64(vm_kernel_page_size), ramTotal) }
+                  if let attr = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory()) {
+                      diskFree = attr[.systemFreeSize] as? Int64 ?? 0; diskTotal = attr[.systemSize] as? Int64 ?? 0
+                  }
+                  thermal = ProcessInfo.processInfo.thermalState
+              }
+          }
+
+          @MainActor
+          final class NetManager: ObservableObject {
+              @Published var netType = "Определяется…"
+              @Published var ping = 0.0; @Published var jitter = 0.0; @Published var down = 0.0; @Published var up = 0.0
+              @Published var prog = 0.0; @Published var running = false; @Published var status = "Нажмите для замера"
+              private let mon = NWPathMonitor()
+              init() {
+                  mon.pathUpdateHandler = { [weak self] p in
+                      Task { @MainActor in self?.netType = p.usesInterfaceType(.wifi) ? "Wi‑Fi" : p.usesInterfaceType(.cellular) ? "Сотовая сеть" : "Сеть" }
+                  }
+                  mon.start(queue: DispatchQueue(label: "net"))
+              }
+              deinit { mon.cancel() }
+              func run() {
+                  guard !running else { return }
+                  running = true; prog = 0.05; ping = 0; jitter = 0; down = 0; up = 0
+                  Task { @MainActor in
+                      defer { running = false; prog = 1; status = "Замер завершен" }
+                      let cfg = URLSessionConfiguration.ephemeral; cfg.timeoutIntervalForRequest = 8
+                      let ses = URLSession(configuration: cfg)
+                      status = "Проверка Ping и Jitter…"
+                      var smp: [Double] = []
+                      for _ in 0..<5 {
+                          let t = Date(); var r = URLRequest(url: URL(string: "https://1.1.1")!); r.httpMethod = "HEAD"
+                          if (try? await ses.data(for: r)) != nil { smp.append(Date().timeIntervalSince(t) * 1000) }
+                      }
+                      if smp.count >= 2 {
+                          let u = Array(smp.dropFirst()); ping = u.reduce(0, +) / Double(u.count)
+                          if u.count >= 2 { jitter = zip(u, u.dropFirst()).map { abs($0 - $1) }.reduce(0, +) / Double(u.count - 1) }
+                      }
+                      prog = 0.35; status = "Тест скачивания (Download)…"
+                      let dt = Date()
+                      let bytes = await withTaskGroup(of: Int.self, returning: Int.self) { g in
+                          for _ in 0..<3 { g.addTask { ((try? await ses.data(from: URL(string: "https://cloudflare.com")!))?.0.count) ?? 0 } }
+                          var s = 0; for await b in g { s += b }; return s
+                      }
+                      down = Double(bytes * 8) / max(0.2, Date().timeIntervalSince(dt)) / 1_000_000
+prog = 0.7; status = "Тест отдачи (Upload)…"
+let body = Data(repeating: 1, count: 6_000_000)
+var ur = URLRequest(url: URL(string: "cloudflare.com")!); ur.httpMethod = "POST"
+let ut = Date()
+if (try? await ses.upload(for: ur, from: body)) != nil { up = Double(body.count * 8) / max(0.2, Date().timeIntervalSince(ut)) / 1_000_000 }
+}
+}
+}
+struct SystemTab: View {
+@StateObject private var m = SysManager()
+var body: some View {
+ScrollView {
+VStack(spacing: 16) {
+HeaderView(title: "Система", sub: "Монитор нагрузки и памяти")
+VStack(alignment: .leading, spacing: 12) {
+HStack { Label("Процессор (CPU)", systemImage: "cpu").font(.headline); Spacer(); Text("(Int(m.cpu * 100))%").font(.title2.bold().monospacedDigit()) }
+GeometryReader { g in
+Path { p in
+for (i, v) in m.history.enumerated() {
+let x = g.size.width * CGFloat(i) / CGFloat(max(1, m.history.count - 1))
+let y = g.size.height * (1 - min(max(v, 0), 1))
+if i == 0 { p.move(to: CGPoint(x: x, y: y)) } else { p.addLine(to: CGPoint(x: x, y: y)) }
+}
+}.stroke(.cyan, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+}.frame(height: 90)
+HStack {
+Text("Тепловой режим").foregroundStyle(.secondary); Spacer()
+Text(m.thermal == .nominal ? "Норма" : m.thermal == .fair ? "Нагрев" : "Троттлинг")
+.font(.subheadline.bold()).foregroundStyle(m.thermal == .nominal ? .green : .orange)
+.padding(.horizontal, 10).padding(.vertical, 4).background(.white.opacity(0.1), in: Capsule())
+}
+}.padding().glass()
+HStack(spacing: 12) {
+VStack(spacing: 10) {
+RingGauge(val: m.ramTotal > 0 ? 1 - Double(m.ramFree)/Double(m.ramTotal) : 0, tint: .cyan).frame(width: 100, height: 100)
+Text("RAM занято").font(.headline)
+Text("Свободно (ByteCountFormatter.string(fromByteCount: Int64(m.ramFree), countStyle: .file))").font(.caption).foregroundStyle(.secondary)
+}.frame(maxWidth: .infinity).padding().glass()
+VStack(spacing: 10) {
+RingGauge(val: m.diskTotal > 0 ? Double(m.diskFree)/Double(m.diskTotal) : 0, tint: .mint).frame(width: 100, height: 100)
+Text("Диск свободен").font(.headline)
+Text("(ByteCountFormatter.string(fromByteCount: max(0, m.diskFree), countStyle: .file))").font(.caption).foregroundStyle(.secondary)
+}.frame(maxWidth: .infinity).padding().glass()
+}
+VStack(alignment: .leading, spacing: 10) {
+Text("Устройство").font(.headline)
+HStack { Text("Модель").foregroundStyle(.secondary); Spacer(); Text(m.modelName).bold() }
+HStack { Text("Ядра CPU").foregroundStyle(.secondary); Spacer(); Text("(m.cores)").bold() }
+HStack { Text("Версия iOS").foregroundStyle(.secondary); Spacer(); Text(m.iosVer).bold() }
+}.padding().glass()
+}.padding(.horizontal).padding(.top, 8).padding(.bottom, 30)
+}.background(AmbientBackground(m.thermal)).onAppear { m.start() }.onDisappear { m.stop() }
+}
+}
+struct BatteryTab: View {
+@State private var level = 0.5; @State private var state = "Не подключено"; @State private var lowPower = false
+@State private var showPicker = false; @State private var cycles: Int?; @State private var cap: Int?; @State private var health: Int?; @State private var err: String?
+var body: some View {
+ScrollView {
+VStack(spacing: 16) {
+HeaderView(title: "Батарея", sub: "Циклы и остаточная емкость")
+VStack(spacing: 12) {
+HStack {
+Image(systemName: "battery.75percent").font(.system(size: 38)).foregroundStyle(.green)
+VStack(alignment: .leading) { Text("Заряд").foregroundStyle(.secondary); Text("(Int(level * 100))%").font(.system(size: 36, weight: .bold).monospacedDigit()) }
+Spacer()
+}
+HStack { Text(state); Spacer(); Text(lowPower ? "Энергосбережение: ВКЛ" : "Обычный режим").font(.caption).foregroundStyle(.secondary) }
+}.padding().glass()
+Button { showPicker = true } label: {
+Label("Выбрать файл аналитики (.ips / .synced)", systemImage: "doc.badge.plus").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+}.buttonStyle(.borderedProminent).tint(.cyan)
+if let err { Text(err).font(.footnote).foregroundStyle(.orange).padding().frame(maxWidth: .infinity, alignment: .leading).glass(16) }
+if let cycles {
+HStack(spacing: 10) {
+VStack(spacing: 6) { Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.cyan); Text("(cycles)").font(.headline); Text("Циклы").font(.caption).foregroundStyle(.secondary) }.frame(maxWidth: .infinity).padding(.vertical, 12).glass(16)
+VStack(spacing: 6) { Image(systemName: "bolt.batteryblock").foregroundStyle(.cyan); Text((cap ?? 0) > 0 ? "(cap!) мАч" : "—").font(.headline); Text("Емкость").font(.caption).foregroundStyle(.secondary) }.frame(maxWidth: .infinity).padding(.vertical, 12).glass(16)
+VStack(spacing: 6) { Image(systemName: "heart.fill").foregroundStyle(.cyan); Text("(health ?? 100)%").font(.headline); Text("Здоровье").font(.caption).foregroundStyle(.secondary) }.frame(maxWidth: .infinity).padding(.vertical, 12).glass(16)
+}
+}
+VStack(alignment: .leading, spacing: 10) {
+Label("Как взять файл аналитики:", systemImage: "questionmark.circle.fill").font(.headline)
+Text("1. Настройки → Конфиденциальность и безопасность").font(.subheadline)
+Text("2. Аналитика и улучшения → Данные аналитики").font(.subheadline)
+Text("3. Найдите файл Analytics-2026-...ips.ca.synced").font(.subheadline)
+Text("4. Нажмите Поделиться → Сохранить в Файлы").font(.subheadline)
+Text("5. Выберите сохраненный файл кнопкой выше").font(.subheadline)
+}.padding().glass()
+}.padding(.horizontal).padding(.top, 8).padding(.bottom, 30)
+}.background(AmbientBackground())
+.onAppear {
+UIDevice.current.isBatteryMonitoringEnabled = true
+let r = UIDevice.current.batteryLevel; level = r < 0 ? 0.5 : Double(r)
+state = UIDevice.current.batteryState == .charging ? "Заряжается" : UIDevice.current.batteryState == .full ? "Заряжено" : "От аккумулятора"
+lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+}
+.fileImporter(isPresented: $showPicker, allowedContentTypes: [.item], allowsMultipleSelection: false) { res in
+if case .success(let urls) = res, let url = urls.first {
+let ok = url.startAccessingSecurityScopedResource()
+defer { if ok { url.stopAccessingSecurityScopedResource() } }
+if let data = try? Data(contentsOf: url), let txt = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .ascii) {
+func num(_ keys: [String]) -> Double? {
+for k in keys {
+if let rx = try? NSRegularExpression(pattern: ""?(k)"?\s*[:=]\s*([0-9.]+)", options: .caseInsensitive),
+let m = rx.matches(in: txt, range: NSRange(txt.startIndex..., in: txt)).last,
+let rng = Range(m.range(at: 1), in: txt) { return Double(txt[rng]) }
+}; return nil
+}
+let c = Int(num(["last_value_CycleCount", "CycleCount"]) ?? 0)
+let cp = Int(num(["last_value_NominalChargeCapacity", "NominalChargeCapacity"]) ?? 0)
+let ds = Int(num(["DesignCapacity", "last_value_DesignCapacity"]) ?? 0)
+if c > 0 || cp > 0 {
+cycles = c; cap = cp; err = nil
+health = (ds > 0 && cp > 0) ? min(max(Int(Double(cp)/Double(ds)*100), 1), 100) : Int(num(["last_value_MaximumCapacityPercent"]) ?? 100)
+} else { err = "В файле не найдены циклы. Выберите файл Analytics-2026-..." }
+} else { err = "Не удалось прочитать файл" }
+}
+}
+}
+}
+struct NetworkTab: View {
+@StateObject private var n = NetManager()
+var body: some View {
+ScrollView {
+VStack(spacing: 16) {
+HeaderView(title: "Сеть", sub: n.netType)
+VStack(spacing: 16) {
+ZStack {
+Circle().trim(from: 0.15, to: 0.85).stroke(.white.opacity(0.12), style: StrokeStyle(lineWidth: 16, lineCap: .round)).rotationEffect(.degrees(90))
+Circle().trim(from: 0.15, to: 0.15 + 0.7 * min(1, max(n.down, n.up)/250)).stroke(.cyan, style: StrokeStyle(lineWidth: 16, lineCap: .round)).rotationEffect(.degrees(90))
+VStack { Text("(Int(max(n.down, n.up)))").font(.system(size: 40, weight: .bold).monospacedDigit()); Text("Мбит/с").foregroundStyle(.secondary) }
+}.frame(width: 210, height: 140)
+Text(n.status).font(.caption).foregroundStyle(.secondary)
+Button { n.run() } label: { Label(n.running ? "Идет замер…" : "Запустить Speedtest", systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
+.buttonStyle(.borderedProminent).tint(.cyan).disabled(n.running)
+if n.running { ProgressView(value: n.prog).tint(.cyan) }
+}.padding().glass()
+VStack(spacing: 12) {
+HStack { Text("Скачивание (Download)").foregroundStyle(.secondary); Spacer(); Text(String(format: "%.1f Мбит/с", n.down)).bold() }
+HStack { Text("Отдача (Upload)").foregroundStyle(.secondary); Spacer(); Text(String(format: "%.1f Мбит/с", n.up)).bold() }
+HStack { Text("Задержка (Ping)").foregroundStyle(.secondary); Spacer(); Text("(Int(n.ping)) мс").bold() }
+HStack { Text("Стабильность (Jitter)").foregroundStyle(.secondary); Spacer(); Text("(Int(n.jitter)) мс").bold() }
+}.padding().glass()
+}.padding(.horizontal).padding(.top, 8).padding(.bottom, 30)
+}.background(AmbientBackground())
+}
+}
+struct OptimizationTab: View {
+@AppStorage("m1") private var m1 = false; @AppStorage("m2") private var m2 = false; @AppStorage("m3") private var m3 = false
+@State private var clean = false; @State private var msg = ""
+var body: some View {
+ScrollView {
+VStack(spacing: 16) {
+HeaderView(title: "Оптимизация", sub: "Разгрузка памяти iOS")
+VStack(spacing: 14) {
+Image(systemName: "memorychip").font(.system(size: 46)).foregroundStyle(.cyan)
+Button {
+guard !clean else { return }; clean = true; msg = ""
+Task { @MainActor in
+var b: [UnsafeMutableRawPointer] = []
+for _ in 0..<8 { if let p = malloc(1610241024) { memset(p, 0, 1610241024); b.append(p) }; try? await Task.sleep(for: .milliseconds(70)) }
+for p in b { free(p) }
+msg = "Готово! Буфер на (b.count * 16) МБ очищен."; clean = false
+}
+} label: { Text(clean ? "Очистка…" : "Освободить оперативную память").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
+.buttonStyle(.borderedProminent).tint(.cyan).disabled(clean)
+if !msg.isEmpty { Text(msg).font(.footnote).foregroundStyle(.green) }
+}.padding().glass()
+VStack(alignment: .leading, spacing: 12) {
+HStack { Text("Чек-лист плавности").font(.headline); Spacer(); Text("(40 + [m1,m2,m3].filter{$0}.count * 20)%").bold().foregroundStyle(.cyan) }
+Toggle("Уменьшение движения в Настройках", isOn: $m1).tint(.cyan)
+Toggle("Отключено обновление контента в фоне", isOn: $m2).tint(.cyan)
+Toggle("Отключены автозагрузки в App Store", isOn: $m3).tint(.cyan)
+Button { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } } label: { Label("Открыть Настройки", systemImage: "gear").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+}.padding().glass()
+}.padding(.horizontal).padding(.top, 8).padding(.bottom, 30)
+}.background(AmbientBackground())
+}
+}
+@main
+struct wertytoolsApp: App {
+@State private var splash = true
+var body: some Scene {
+WindowGroup {
+ZStack {
+if splash {
+ZStack {
+AmbientBackground()
+VStack(spacing: 16) {
+Image(systemName: "cpu.fill").font(.system(size: 56)).foregroundStyle(.cyan).padding(24).glass(28)
+Text(AuthorConfig.appName).font(.system(size: 34, weight: .heavy, design: .monospaced))
+AuthorBadge()
+}
+}.onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { withAnimation { splash = false } } }
+} else {
+TabView {
+SystemTab().tabItem { Label("Система", systemImage: "cpu") }
+BatteryTab().tabItem { Label("Батарея", systemImage: "battery.75percent") }
+NetworkTab().tabItem { Label("Сеть", systemImage: "speedometer") }
+OptimizationTab().tabItem { Label("Оптимизация", systemImage: "wand.and.stars") }
+}.tint(.cyan)
+}
+}.preferredColorScheme(.dark)
+}
+}
+}
+EOF
+- name: Setup Tools & Icon
+script: |
+brew install xcodegen
+pip3 install pillow
+python3 -c '
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+img = Image.new("RGBA", (1024, 1024), (5, 5, 10, 255))
+glow = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
+d = ImageDraw.Draw(glow)
+d.ellipse([100, 100, 750, 750], fill=(0, 210, 255, 140))
+d.ellipse([300, 350, 920, 920], fill=(90, 60, 255, 150))
+img = Image.alpha_composite(img, glow.filter(ImageFilter.GaussianBlur(130)))
+glass = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
+ImageDraw.Draw(glass).rounded_rectangle([180, 180, 844, 844], radius=160, fill=(255, 255, 255, 28), outline=(255, 255, 255, 120), width=6)
+img = Image.alpha_composite(img, glass)
+try: f = ImageFont.truetype("/System/Library/Fonts/Menlo.ttc", 420)
+except: f = ImageFont.load_default()
+ImageDraw.Draw(img).text((512, 512), "W", fill=(255, 255, 255, 245), font=f, anchor="mm")
+img.convert("RGB").save("Assets.xcassets/AppIcon.appiconset/icon-1024.png")
+'
+cat << 'EOF' > Assets.xcassets/AppIcon.appiconset/Contents.json
+{"images":[{"filename":"icon-1024.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}
+EOF
+- name: Build IPA
+script: |
+cat << 'EOF' > project.yml
+name: wertytools
+options:
+deploymentTarget:
+iOS: "17.0"
+targets:
+wertytools:
+type: application
+platform: iOS
+sources:
+- path: Sources/wertytools
+- path: Assets.xcassets
+info:
+path: Info.plist
+settings:
+base:
+PRODUCT_BUNDLE_IDENTIFIER: com.khasanov.wertytools
+INFOPLIST_FILE: Info.plist
+ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+CODE_SIGNING_ALLOWED: NO
+CODE_SIGNING_REQUIRED: NO
+SWIFT_VERSION: 5.0
+EOF
+xcodegen generate
+xcodebuild -project wertytools.xcodeproj -scheme wertytools -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+mkdir -p Payload && cp -r build/Build/Products/Release-iphoneos/wertytools.app Payload/ && zip -r wertytools.ipa Payload
+artifacts:
+- wertytools.ipa
