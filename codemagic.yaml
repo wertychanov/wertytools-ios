@@ -6,7 +6,7 @@ workflows:
     environment:
       xcode: latest
     scripts:
-      - name: Автоматическая распаковка SOURCE_CODE.md по файлам
+      - name: Автоматическая распаковка и исправление кода
         script: |
           python3 -c '
           import os, re
@@ -14,20 +14,20 @@ workflows:
           with open("SOURCE_CODE.md", "r", encoding="utf-8") as f:
               content = f.read()
 
-          # Находим все блоки вида ## wertytools/путь/к/файлу и код внутри ```...```
           pattern = re.compile(r"##\s+wertytools/([^\n]+)\n+```[a-zA-Z]*\n(.*?)\n```", re.DOTALL)
           matches = pattern.findall(content)
 
-          print(f"Найдено файлов: {len(matches)}")
           for filepath, code in matches:
               filepath = filepath.strip()
-              # Исправляем баг с длиной @vibecodefreak (14 символов вместо 13)
+              # 1. Исправляем баг с длиной @vibecodefreak
               if filepath.endswith("AppAuthorGuard.swift"):
                   code = code.replace("handleBytes.count == 13", "handleBytes.count == 14")
+              # 2. Исправляем вызов @MainActor из Timer в Managers.swift
+              if filepath.endswith("Managers.swift"):
+                  code = code.replace("self?.update()", "Task { @MainActor in self?.update() }")
               os.makedirs(os.path.dirname(filepath) or ".", exist_ok=True)
               with open(filepath, "w", encoding="utf-8") as out:
                   out.write(code + "\n")
-              print(f"Создан файл: {filepath}")
           '
 
       - name: Установка XcodeGen и Pillow
@@ -88,7 +88,7 @@ workflows:
             createIntermediateGroups: true
           settings:
             base:
-              SWIFT_VERSION: 5.9
+              SWIFT_VERSION: 5.0
               CODE_SIGNING_ALLOWED: NO
               CODE_SIGNING_REQUIRED: NO
           targets:
@@ -114,6 +114,7 @@ workflows:
 
       - name: Компиляция без подписи
         script: |
+          set -o pipefail
           xcodebuild -project wertytools.xcodeproj \
             -scheme wertytools \
             -configuration Release \
@@ -121,7 +122,7 @@ workflows:
             -derivedDataPath build \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO | tee build.log || (echo "=== ОШИБКИ КОМПИЛЯЦИИ ===" && grep -E "error:" build.log && exit 1)
 
       - name: Упаковка в .ipa
         script: |
