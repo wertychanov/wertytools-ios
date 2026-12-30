@@ -25,6 +25,10 @@ workflows:
               # 2. Исправляем вызов @MainActor из Timer в Managers.swift
               if filepath.endswith("Managers.swift"):
                   code = code.replace("self?.update()", "Task { @MainActor in self?.update() }")
+              # 3. Исправляем форматирование чисел в NetworkView.swift
+              if filepath.endswith("NetworkView.swift"):
+                  code = code.replace("\\(network.download, specifier: \"%.1f\")", "\\(String(format: \"%.1f\", network.download))")
+                  code = code.replace("\\(network.upload, specifier: \"%.1f\")", "\\(String(format: \"%.1f\", network.upload))")
               os.makedirs(os.path.dirname(filepath) or ".", exist_ok=True)
               with open(filepath, "w", encoding="utf-8") as out:
                   out.write(code + "\n")
